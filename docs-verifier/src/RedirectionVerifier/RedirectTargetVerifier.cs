@@ -278,7 +278,11 @@ public static class RedirectTargetVerifier
         return newlyIntroducedTargetPaths.Contains(
                 NormalizePath($"{repositoryPathWithoutExtension}.md"))
             || newlyIntroducedTargetPaths.Contains(
-                NormalizePath($"{repositoryPathWithoutExtension}.yml"));
+                NormalizePath($"{repositoryPathWithoutExtension}.yml"))
+            || newlyIntroducedTargetPaths.Contains(
+                NormalizePath(Path.Combine(repositoryPathWithoutExtension!, "index.md")))
+            || newlyIntroducedTargetPaths.Contains(
+                NormalizePath(Path.Combine(repositoryPathWithoutExtension!, "index.yml")));
     }
 
     private static bool TryGetRepositoryPathForRedirectUrl(string redirectUrl, out string? repositoryPathWithoutExtension)

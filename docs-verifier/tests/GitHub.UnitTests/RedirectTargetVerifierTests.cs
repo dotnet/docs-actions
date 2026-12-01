@@ -123,6 +123,61 @@ public class RedirectTargetVerifierTests
         }
     }
 
+    [Theory]
+    [InlineData("/dotnet/csharp/fundamentals/classes", "docs/csharp/fundamentals/classes/index.md", true)]
+    [InlineData("/dotnet/csharp/fundamentals/classes/", "docs/csharp/fundamentals/classes/index.yml", true)]
+    [InlineData("/dotnet/csharp/fundamentals/classes?view=net-10.0#heading", "docs/csharp/fundamentals/classes/index.yml", true)]
+    [InlineData("/dotnet/csharp/fundamentals/classes", "docs/csharp/fundamentals/other/index.md", false)]
+    [InlineData("/dotnet/csharp/fundamentals/classes", "docs/csharp/fundamentals/classes/nested/index.md", false)]
+    [InlineData("/dotnet/../classes", "classes/index.md", false)]
+    public async Task WriteResultsAsyncChecksNewlyIntroducedIndexTargets(
+        string target,
+        string newFilePath,
+        bool expected)
+    {
+        string redirectionFilePath = await CreateRedirectionFileAsync(target);
+
+        try
+        {
+            using var writer = new StringWriter();
+            bool result = await RedirectTargetVerifier.WriteResultsAsync(
+                writer,
+                redirectionFilePath,
+                _ => Task.FromResult<HttpStatusCode?>(HttpStatusCode.NotFound),
+                new HashSet<string>([newFilePath], StringComparer.OrdinalIgnoreCase));
+
+            Assert.Equal(expected, result);
+            Assert.Equal(!expected, writer.ToString().Contains("returns 404", StringComparison.Ordinal));
+        }
+        finally
+        {
+            File.Delete(redirectionFilePath);
+        }
+    }
+
+    [Fact]
+    public async Task WriteResultsAsyncReturnsFalseForUnverifiableNewIndexTarget()
+    {
+        string redirectionFilePath = await CreateRedirectionFileAsync("/dotnet/classes");
+
+        try
+        {
+            using var writer = new StringWriter();
+            bool result = await RedirectTargetVerifier.WriteResultsAsync(
+                writer,
+                redirectionFilePath,
+                _ => Task.FromResult<HttpStatusCode?>(null),
+                new HashSet<string>(["docs/classes/index.md"], StringComparer.OrdinalIgnoreCase));
+
+            Assert.False(result);
+            Assert.Contains("Unable to verify 'redirect_url'", writer.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(redirectionFilePath);
+        }
+    }
+
     [Fact]
     public async Task WriteResultsAsyncReturnsFalseFor404UrlWhenTargetIsNotNewlyIntroduced()
     {

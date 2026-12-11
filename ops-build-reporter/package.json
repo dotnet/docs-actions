@@ -2,13 +2,13 @@
   "name": "ops-build-reporter-action",
   "version": "3.0.0",
   "private": true,
-  "description": "Produces OPS preview and diagnostic artifacts, with a separate trusted publisher for PR descriptions and annotations.",
-  "main": "lib/main.js",
+  "description": "Publishes API-verified OPS statuses with legacy artifact interfaces retained for migration.",
+  "main": "lib/ops-build-reporter/src/main.js",
   "scripts": {
     "build": "tsc",
     "format": "prettier --write **/*.ts",
     "format-check": "prettier --check **/*.ts",
-    "package": "ncc build lib/main.js -o dist --source-map --license licenses.txt && ncc build lib/publish.js -o dist/publish --source-map --license licenses.txt",
+    "package": "ncc build lib/ops-build-reporter/src/main.js -o dist --source-map --license licenses.txt && ncc build lib/ops-build-reporter/src/publish.js -o dist/publish --source-map --license licenses.txt && ncc build lib/ops-build-reporter/src/status.js -o dist/status --source-map --license licenses.txt",
     "test": "tsc --project tsconfig.test.json && jest --detectOpenHandles",
     "all": "npm run build && npm run format && npm run package && npm test"
   },
@@ -25,7 +25,8 @@
   "license": "MIT",
   "dependencies": {
     "@actions/core": "^3.0.1",
-    "@actions/github": "^9.1.1"
+    "@actions/github": "^9.1.1",
+    "parse5": "^7.3.0"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",

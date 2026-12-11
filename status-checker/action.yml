@@ -5,6 +5,9 @@ inputs:
   repo_token:
     description: 'The GITHUB_TOKEN. Requires statuses: read; no write permissions.'
     required: true
+  expected_context:
+    description: 'Exact OPS status context from trusted workflow configuration.'
+    default: 'OpenPublishing.Build'
 runs:
   using: 'node24'
   main: 'dist/index.js'

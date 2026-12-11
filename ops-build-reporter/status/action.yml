@@ -1,0 +1,24 @@
+name: 'OPS Status Publisher'
+description: 'Publishes OPS reports directly from API-verified trusted status events, without PR artifacts.'
+inputs:
+  repo_token:
+    description: 'GITHUB_TOKEN with statuses: read, pull-requests: write, and checks: write.'
+    required: true
+  expected_context:
+    description: 'Exact OPS context from trusted default-branch workflow configuration.'
+    default: 'OpenPublishing.Build'
+  annotate_file_warnings:
+    description: 'Include errors, warnings, and suggestions in a neutral changed-line check.'
+    default: 'false'
+  dry_run:
+    description: 'Verify status, report, PR identity and body rendering without any writes; needs only statuses: read and pull-requests: read.'
+    default: 'false'
+  collapsible_after:
+    description: 'Collapse preview tables larger than this value (0-1000).'
+    default: '12'
+  max_row_count:
+    description: 'Maximum preview rows (1-1000).'
+    default: '50'
+runs:
+  using: 'node24'
+  main: '../dist/status/index.js'

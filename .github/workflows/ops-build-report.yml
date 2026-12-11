@@ -28,7 +28,7 @@ jobs:
           egress-policy: audit
       - name: Produce report artifacts
         id: report
-        uses: dotnet/docs-actions/ops-build-reporter@main
+        uses: dotnet/docs-actions/ops-build-reporter@b329fba1089460e042eb2267fc56a64124864ef7
         with:
           repo_token: ${{ github.token }}
           max_wait_time_minutes: ${{ inputs.max_wait_time_minutes }}
@@ -52,6 +52,6 @@ jobs:
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
-      - uses: dotnet/docs-actions/status-checker@main
+      - uses: dotnet/docs-actions/status-checker@b329fba1089460e042eb2267fc56a64124864ef7
         with:
           repo_token: ${{ github.token }}

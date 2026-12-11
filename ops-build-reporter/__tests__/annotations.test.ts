@@ -188,4 +188,33 @@ describe("changed-line annotations", () => {
             "checks forbidden",
         );
     });
+    it("keeps unmappable diagnostics visible in a bounded escaped summary", async () => {
+        files = [{ filename: "docs/a.md" }];
+        await publish([
+            { ...diagnostic(90), message: "<script>unsafe</script> *text*" },
+            {
+                ...diagnostic(1),
+                line: null,
+                severity: "Error",
+                message: "No line.",
+            },
+            ...Array.from({ length: 100 }, () => ({
+                ...diagnostic(100),
+                message: "a".repeat(8000),
+            })),
+        ]);
+        const output = (
+            create.mock.calls[0][0] as {
+                output: { summary: string; annotations: unknown[] };
+            }
+        ).output;
+        expect(output.annotations).toEqual([]);
+        expect(output.summary).toContain(
+            "102 diagnostic(s) could not be annotated",
+        );
+        expect(output.summary).toContain("&lt;script&gt;");
+        expect(output.summary).not.toContain("<script>");
+        expect(output.summary).toContain("No line.");
+        expect(Buffer.byteLength(output.summary)).toBeLessThan(65535);
+    });
 });

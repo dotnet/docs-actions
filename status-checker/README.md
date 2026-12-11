@@ -6,7 +6,7 @@ Whether or not there are build warnings, you'll see a status check for this acti
 
 ## Usage
 
-Add a workflow in your repository. The only required input is the read-only GitHub token.
+Add a workflow in your repository. The only required input is the read-only GitHub token. Pin the action to the full reviewed release SHA; replace the placeholder below after publishing the implementation.
 
 For example, the following YAML example calls this status-checker Action.
 
@@ -21,11 +21,13 @@ jobs:
     runs-on: ubuntu-latest
     name: Checks the OpenPublishing.Build status check for build warnings
     steps:
-    - uses: dotnet/docs-actions/status-checker@main
+    - uses: dotnet/docs-actions/status-checker@REVIEWED_RELEASE_SHA
       with:
         repo_token: ${{ github.token }}
 ```
 
 The action reads the `OpenPublishing.Build` status for the PR **head** commit, not the synthetic merge commit. It needs no write permissions and works with fork PRs. Build warnings, failures, and errors fail validation; suggestions alone do not.
 
-For validation together with preview links and diagnostic annotations, use the two [OPS reporting workflows](../ops-build-reporter/README.md). Their producer runs this action independently of artifact collection, so failed validation does not prevent publishing diagnostics.
+Statuses are paginated and filtered by exact `expected_context` (default `OpenPublishing.Build`) and the shared `OPS_CREATOR_ID` constant (`113403604`, the `learn-build-service-prod[bot]` account across repositories). The creator identity is not configurable. The newest trusted status by numeric ID wins, regardless of API ordering; an older success cannot override a newer pending or failed build. Statuses from other creators never satisfy validation.
+
+Keep the existing required workflow/job names when updating this action. For previews and diagnostic annotations, use the separate [direct OPS status publisher](../ops-build-reporter/README.md). Its neutral informational check does not replace required warnings validation.

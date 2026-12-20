@@ -16,6 +16,9 @@ on:
     - '.github/workflows/ops-build-*.yml'
     - '.github/workflows/node-build-validation.yml'
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: build ${{ matrix.action }}
@@ -24,7 +27,9 @@ jobs:
       matrix:
         action: [ops-build-reporter, status-checker]
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
     - name: Use Node.js 24
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
@@ -37,3 +42,10 @@ jobs:
         npm run build --if-present
         npm test
         npm run package
+    - name: Verify packaged action matches sources
+      run: |
+        git diff --exit-code -- ./${{ matrix.action }}/dist
+        if [[ -n "$(git ls-files --others --exclude-standard -- ./${{ matrix.action }}/dist)" ]]; then
+          echo "::error::Packaged action files are missing from version control."
+          exit 1
+        fi

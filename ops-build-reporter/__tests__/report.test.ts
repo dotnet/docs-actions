@@ -136,6 +136,17 @@ describe("artifact schema", () => {
             ).toThrow();
         }
     });
+    it("preserves the version-one artifact contract for older publishers", () => {
+        for (const change of [{ path: null }, { line: null }]) {
+            const report = reportFixture();
+            expect(() =>
+                validateReport({
+                    ...report,
+                    diagnostics: [{ ...report.diagnostics[0], ...change }],
+                }),
+            ).toThrow("Legacy OPS artifacts");
+        }
+    });
 });
 
 describe("PR description merge", () => {

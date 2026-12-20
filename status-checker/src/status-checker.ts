@@ -1,5 +1,6 @@
-import { setFailed } from "@actions/core";
+import { getInput, setFailed } from "@actions/core";
 import { context, getOctokit } from "@actions/github";
+import { latestTrustedStatus } from "./trusted-status";
 import {
     MILLISECONDS_PER_MINUTE,
     MILLISECONDS_PER_SECOND,
@@ -12,6 +13,8 @@ export async function isSuccessStatus(token: string) {
     const owner = context.repo.owner;
     const repo = context.repo.repo;
     const payload = context.payload;
+    const expectedContext =
+        getInput("expected_context") || "OpenPublishing.Build";
 
     if (
         ["pull_request", "pull_request_target"].includes(context.eventName) &&
@@ -36,9 +39,7 @@ export async function isSuccessStatus(token: string) {
                     per_page: 100,
                 },
             );
-            return statuses.find(
-                (status) => status.context === "OpenPublishing.Build",
-            );
+            return latestTrustedStatus(statuses, expectedContext);
         };
         let buildStatus = await getBuildStatus();
 

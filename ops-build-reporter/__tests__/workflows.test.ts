@@ -20,7 +20,7 @@ describe("reusable workflow contracts", () => {
                 collect: {
                     steps: expect.arrayContaining([
                         expect.objectContaining({
-                            uses: "dotnet/docs-actions/ops-build-reporter@main",
+                            uses: "dotnet/docs-actions/ops-build-reporter@b329fba1089460e042eb2267fc56a64124864ef7",
                         }),
                         expect.objectContaining({
                             with: expect.objectContaining({
@@ -35,7 +35,7 @@ describe("reusable workflow contracts", () => {
                 validate: {
                     steps: expect.arrayContaining([
                         expect.objectContaining({
-                            uses: "dotnet/docs-actions/status-checker@main",
+                            uses: "dotnet/docs-actions/status-checker@b329fba1089460e042eb2267fc56a64124864ef7",
                         }),
                     ]),
                 },
@@ -75,7 +75,7 @@ describe("reusable workflow contracts", () => {
                             },
                         }),
                         expect.objectContaining({
-                            uses: "dotnet/docs-actions/ops-build-reporter/publish@main",
+                            uses: "dotnet/docs-actions/ops-build-reporter/publish@b329fba1089460e042eb2267fc56a64124864ef7",
                             with: expect.objectContaining({
                                 producer_workflow_file:
                                     "${{ inputs.producer_workflow_file }}",
@@ -95,6 +95,7 @@ describe("reusable workflow contracts", () => {
         for (const [file, entrypoint] of [
             ["action.yml", "dist/index.js"],
             ["publish/action.yml", "../dist/publish/index.js"],
+            ["status/action.yml", "../dist/status/index.js"],
             ["../status-checker/action.yml", "dist/index.js"],
         ]) {
             const metadata = load(
@@ -107,6 +108,72 @@ describe("reusable workflow contracts", () => {
                 using: "node24",
                 main: entrypoint,
             });
+        }
+    });
+
+    it("serializes direct status publication and loads only immutable reviewed implementation code", () => {
+        const publisher = workflow("ops-build-status-publish.yml");
+        expect(publisher).toMatchObject({
+            on: {
+                workflow_call: {
+                    inputs: {
+                        implementation_sha: { required: true, type: "string" },
+                    },
+                },
+            },
+            permissions: {
+                contents: "read",
+                statuses: "read",
+                "pull-requests": "write",
+                checks: "write",
+            },
+            jobs: {
+                publish: {
+                    if: expect.stringContaining(
+                        "github.event_name == 'status'",
+                    ),
+                    concurrency: {
+                        group: "ops-status-publish-${{ github.repository }}",
+                        "cancel-in-progress": false,
+                    },
+                    steps: expect.arrayContaining([
+                        expect.objectContaining({
+                            env: {
+                                IMPLEMENTATION_SHA:
+                                    "${{ inputs.implementation_sha }}",
+                            },
+                            run: expect.stringContaining("^[a-f0-9]{40}$"),
+                        }),
+                        expect.objectContaining({
+                            uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                            with: {
+                                repository: "dotnet/docs-actions",
+                                ref: "${{ inputs.implementation_sha }}",
+                                path: ".ops-actions",
+                                "persist-credentials": false,
+                            },
+                        }),
+                        expect.objectContaining({
+                            uses: "./.ops-actions/ops-build-reporter/status",
+                        }),
+                    ]),
+                },
+            },
+        });
+        const serialized = JSON.stringify(publisher);
+        for (const forbidden of [
+            "download-artifact",
+            "workflow_run",
+            "artifact_directory",
+            "producer_workflow_file",
+            "actions:read",
+            "@main",
+            "secrets: inherit",
+        ]) {
+            expect(serialized).not.toContain(forbidden);
+        }
+        for (const name of ["ops-build-report.yml", "ops-build-publish.yml"]) {
+            expect(JSON.stringify(workflow(name))).not.toContain("@main");
         }
     });
 });

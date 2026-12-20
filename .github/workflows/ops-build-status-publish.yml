@@ -1,0 +1,70 @@
+name: Publish trusted OPS status
+
+on:
+  workflow_call:
+    inputs:
+      implementation_sha:
+        description: 'Reviewed full commit SHA in dotnet/docs-actions containing the packaged status action.'
+        type: string
+        required: true
+      expected_context:
+        type: string
+        default: OpenPublishing.Build
+      annotate_file_warnings:
+        type: boolean
+        default: false
+      collapsible_after:
+        type: number
+        default: 12
+      max_row_count:
+        type: number
+        default: 50
+
+permissions:
+  contents: read
+  statuses: read
+  pull-requests: write
+  checks: write
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'status' &&
+      github.event.context == inputs.expected_context &&
+      contains(fromJSON('["success","failure","error"]'), github.event.state)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      # Repository-wide serialization is stronger than per-PR serialization,
+      # including when one tested SHA is shared by several PRs.
+      group: ops-status-publish-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - name: Require immutable implementation
+        shell: bash
+        env:
+          IMPLEMENTATION_SHA: ${{ inputs.implementation_sha }}
+        run: |
+          if [[ ! "$IMPLEMENTATION_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "::error::implementation_sha must be a reviewed full commit SHA."
+            exit 1
+          fi
+      - name: Get reviewed action code only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: dotnet/docs-actions
+          ref: ${{ inputs.implementation_sha }}
+          path: .ops-actions
+          persist-credentials: false
+      - name: Publish authenticated OPS report
+        uses: ./.ops-actions/ops-build-reporter/status
+        with:
+          repo_token: ${{ github.token }}
+          expected_context: ${{ inputs.expected_context }}
+          annotate_file_warnings: ${{ inputs.annotate_file_warnings }}
+          collapsible_after: ${{ inputs.collapsible_after }}
+          max_row_count: ${{ inputs.max_row_count }}

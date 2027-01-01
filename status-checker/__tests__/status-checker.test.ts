@@ -4,7 +4,11 @@ import { context } from "@actions/github";
 import { isSuccessStatus } from "../src/status-checker";
 import { wait } from "../src/wait";
 
-jest.mock("@actions/core", () => ({ setFailed: jest.fn() }), { virtual: true });
+jest.mock(
+    "@actions/core",
+    () => ({ setFailed: jest.fn(), getInput: () => "" }),
+    { virtual: true },
+);
 jest.mock(
     "@actions/github",
     () => ({
@@ -28,7 +32,13 @@ jest.mock("../src/wait", () => ({
     wait: jest.fn(),
 }));
 
-type Status = { context: string; state: string; description: string };
+type Status = {
+    id: number;
+    creator: { id: number };
+    context: string;
+    state: string;
+    description: string;
+};
 const paginate = jest.fn<(...args: unknown[]) => Promise<Status[]>>();
 const statuses = jest.fn();
 const mockOctokit = {
@@ -40,7 +50,15 @@ describe("read-only build validation", () => {
     const ops = (
         state: string,
         description = "Validation status: passed",
-    ): Status[] => [{ context: "OpenPublishing.Build", state, description }];
+    ): Status[] => [
+        {
+            id: 100,
+            creator: { id: 113403604 },
+            context: "OpenPublishing.Build",
+            state,
+            description,
+        },
+    ];
 
     beforeEach(() => {
         context.eventName = "pull_request";
@@ -83,6 +101,17 @@ describe("read-only build validation", () => {
             .mockResolvedValueOnce(ops("success"));
         expect(await isSuccessStatus("token")).toBe(true);
         expect(wait).toHaveBeenCalledTimes(1);
+    });
+    it("ignores spoofed contexts and does not let an older success override a newer trusted warning", async () => {
+        paginate.mockResolvedValue([
+            { ...ops("success")[0], id: 300, creator: { id: 999 } },
+            { ...ops("success")[0], id: 100 },
+            { ...ops("success", "Validation status: warnings")[0], id: 200 },
+        ]);
+        expect(await isSuccessStatus("token")).toBe(false);
+        expect(setFailed).toHaveBeenCalledWith(
+            expect.stringContaining("Please fix OPS build warnings"),
+        );
     });
     it("reports missing OPS status explicitly without dereferencing undefined", async () => {
         paginate.mockResolvedValue([]);

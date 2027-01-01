@@ -39,6 +39,48 @@ beforeAll(() => {
 });
 
 describe("pull-updater", () => {
+    it("distinguishes a recognized empty report from layout drift or truncated HTML", () => {
+        expect(
+            extractDiagnosticsFromBuildReport(
+                "<table><tr><th>File</th><th>Status</th><th>Details</th></tr></table>",
+            ),
+        ).toEqual([]);
+        for (const html of [
+            "",
+            "<html>unknown</html>",
+            "<table><tr><td>Path</td><td>Message</td></tr></table>",
+            "<table><tr><td>File</td><td>Status</td><td>Details</td></tr>",
+            "<table><tr><td>File</td><td>Status</td><td>Details</td></tr><tr><td>docs/a.md</td></tr></table>",
+            "<table><tr><td>File</td><td>Status</td><td>Details</td></tr><tr><td>a.md</td><td>Error</td><td></td></tr></table>",
+            "<table><tr><td>File</td><td>Status</td><td>Details</td></tr><tr><td>a.md</td><td>Unknown</td><td></td></tr></table>",
+        ])
+            expect(() => extractDiagnosticsFromBuildReport(html)).toThrow();
+    });
+    it("preserves diagnostics with unsupported locations for the non-inline summary", () => {
+        expect(
+            extractDiagnosticsFromBuildReport(`<table>
+            <tr><td>File</td><td>Status</td><td>Details</td></tr>
+            <tr><td>docs/a.md</td><td>Error</td><td>Build-wide diagnostic without a line.</td></tr>
+            </table>`),
+        ).toEqual([
+            {
+                path: "docs/a.md",
+                line: null,
+                severity: "Error",
+                message: "Build-wide diagnostic without a line.",
+            },
+        ]);
+    });
+    it("collects every diagnostic table instead of stopping after the first", () => {
+        const table = (path: string) => `<table>
+            <tr><td>File</td><td>Status</td><td>Details</td></tr>
+            <tr><td>${path}</td><td>Warning</td><td>Line 1: [Warning] Fix this.</td></tr></table>`;
+        expect(
+            extractDiagnosticsFromBuildReport(
+                table("a.md") + table("b.md"),
+            ).map((item) => item.path),
+        ).toEqual(["a.md", "b.md"]);
+    });
     it("decodes ampersands in preview paths without double-decoding nested entities", () => {
         const links = extractPreviewLinksFromBuildReport(`
             <table>

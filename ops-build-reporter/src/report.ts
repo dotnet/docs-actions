@@ -1,8 +1,12 @@
 export type BuildDiagnostic = {
-    path: string;
-    line: number;
+    path: string | null;
+    line: number | null;
     severity: "Error" | "Warning" | "Suggestion";
     message: string;
+};
+export type LocatedBuildDiagnostic = BuildDiagnostic & {
+    path: string;
+    line: number;
 };
 
 export type BuildReport = {
@@ -14,7 +18,7 @@ export type BuildReport = {
     runAttempt: number;
     buildReportUrl: string;
     previewLinks: { path: string; url: string }[];
-    diagnostics: BuildDiagnostic[];
+    diagnostics: LocatedBuildDiagnostic[];
     collapsibleAfter: number;
     maxRowCount: number;
 };
@@ -22,6 +26,12 @@ export type BuildReport = {
 export const MAX_REPORT_BYTES = 10 * 1024 * 1024;
 export const PREVIEW_TABLE_START = "<!-- PREVIEW-TABLE-START -->";
 export const PREVIEW_TABLE_END = "<!-- PREVIEW-TABLE-END -->";
+export type PublicationReport = Omit<
+    BuildReport,
+    "runId" | "runAttempt" | "diagnostics"
+> & {
+    diagnostics: BuildDiagnostic[];
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -80,15 +90,13 @@ export function validateUrl(
     return value;
 }
 
-export function validateReport(value: unknown): BuildReport {
+export function validatePublicationReport(value: unknown): PublicationReport {
     if (
         !isRecord(value) ||
         value.version !== 1 ||
         typeof value.repository !== "string" ||
         !/^[\w-]+\/[\w.-]+$/.test(value.repository) ||
         !isInteger(value.pullNumber, 1) ||
-        !isInteger(value.runId, 1) ||
-        !isInteger(value.runAttempt, 1) ||
         typeof value.headSha !== "string" ||
         !/^[a-f0-9]{40}$/.test(value.headSha) ||
         !isInteger(value.collapsibleAfter, 0, 1000) ||
@@ -111,8 +119,9 @@ export function validateReport(value: unknown): BuildReport {
         (diagnostic: unknown): BuildDiagnostic => {
             if (
                 !isRecord(diagnostic) ||
-                !isPath(diagnostic.path) ||
-                !isInteger(diagnostic.line, 1, 2147483647) ||
+                (diagnostic.path !== null && !isPath(diagnostic.path)) ||
+                (diagnostic.line !== null &&
+                    !isInteger(diagnostic.line, 1, 2147483647)) ||
                 (diagnostic.severity !== "Error" &&
                     diagnostic.severity !== "Warning" &&
                     diagnostic.severity !== "Suggestion") ||
@@ -136,8 +145,6 @@ export function validateReport(value: unknown): BuildReport {
         repository: value.repository,
         pullNumber: value.pullNumber,
         headSha: value.headSha,
-        runId: value.runId,
-        runAttempt: value.runAttempt,
         buildReportUrl: validateUrl(value.buildReportUrl, "report"),
         previewLinks,
         diagnostics,
@@ -146,7 +153,38 @@ export function validateReport(value: unknown): BuildReport {
     };
 }
 
-function escapeText(value: string): string {
+export function validateReport(value: unknown): BuildReport {
+    const report = validatePublicationReport(value);
+    if (
+        !isRecord(value) ||
+        !isInteger(value.runId, 1) ||
+        !isInteger(value.runAttempt, 1)
+    ) {
+        throw new Error("Invalid OPS report schema or metadata.");
+    }
+    const diagnostics = report.diagnostics.map(
+        (diagnostic): LocatedBuildDiagnostic => {
+            if (diagnostic.path === null || diagnostic.line === null) {
+                throw new Error(
+                    "Legacy OPS artifacts require a file path and positive line for every diagnostic.",
+                );
+            }
+            return {
+                ...diagnostic,
+                path: diagnostic.path,
+                line: diagnostic.line,
+            };
+        },
+    );
+    return {
+        ...report,
+        diagnostics,
+        runId: value.runId,
+        runAttempt: value.runAttempt,
+    };
+}
+
+export function escapeText(value: string): string {
     return value
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
@@ -193,7 +231,10 @@ export function renderPreviewTable(
     return table;
 }
 
-export function mergeReportIntoBody(body: string, report: BuildReport): string {
+export function mergeReportIntoBody(
+    body: string,
+    report: PublicationReport,
+): string {
     const table = report.previewLinks.length
         ? renderPreviewTable(
               new Map(report.previewLinks.map((link) => [link.path, link.url])),

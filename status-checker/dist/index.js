@@ -37295,7 +37295,23 @@ function getOctokit(token, options, ...additionalPlugins) {
     return new GitHubWithPlugins(getOctokitOptions(token, options));
 }
 //# sourceMappingURL=github.js.map
+;// CONCATENATED MODULE: ./lib/trusted-status.js
+const OPS_CREATOR_ID = 113403604;
+function latestTrustedStatus(statuses, expectedContext) {
+    if (!expectedContext.trim()) {
+        throw new Error("A status context is required.");
+    }
+    return statuses
+        .filter((status) => status.context === expectedContext &&
+        status.creator !== null &&
+        status.creator.id === OPS_CREATOR_ID &&
+        Number.isSafeInteger(status.id) &&
+        status.id > 0)
+        .reduce((latest, status) => !latest || status.id > latest.id ? status : latest, undefined);
+}
+
 ;// CONCATENATED MODULE: ./lib/status-checker.js
+
 
 
 
@@ -37304,6 +37320,7 @@ async function isSuccessStatus(token) {
     const owner = github_context.repo.owner;
     const repo = github_context.repo.repo;
     const payload = github_context.payload;
+    const expectedContext = getInput("expected_context") || "OpenPublishing.Build";
     if (["pull_request", "pull_request_target"].includes(github_context.eventName) &&
         payload?.action) {
         const prNumber = payload.number;
@@ -37320,7 +37337,7 @@ async function isSuccessStatus(token) {
                 ref: commit,
                 per_page: 100,
             });
-            return statuses.find((status) => status.context === "OpenPublishing.Build");
+            return latestTrustedStatus(statuses, expectedContext);
         };
         let buildStatus = await getBuildStatus();
         // Loop and wait if there's no OPS build status yet.

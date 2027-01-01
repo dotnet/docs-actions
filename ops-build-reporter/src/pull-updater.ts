@@ -1,10 +1,20 @@
 import { info, setOutput } from "@actions/core";
 import { context, getOctokit } from "@actions/github";
-import * as https from "https";
+import { downloadUrl } from "./download";
+import {
+    extractDiagnosticsFromBuildReport,
+    extractPreviewLinksFromBuildReport,
+    parseBuildReport,
+} from "./report-parser";
+export {
+    extractDiagnosticsFromBuildReport,
+    extractPreviewLinksFromBuildReport,
+} from "./report-parser";
 import { mkdir, writeFile } from "fs/promises";
 import { join } from "path";
 import {
     BuildDiagnostic,
+    LocatedBuildDiagnostic,
     MAX_REPORT_BYTES,
     PREVIEW_TABLE_START,
     PREVIEW_TABLE_END,
@@ -12,8 +22,10 @@ import {
     renderPreviewTable,
     validateReport,
     validateUrl,
+    escapeText,
 } from "./report";
 import { workflowInput } from "./types/WorkflowInput";
+import { latestTrustedStatus } from "../../status-checker/src/trusted-status";
 
 const OPS_CHECK_NAME = "OpenPublishing.Build";
 const OPS_POLL_DELAY_MS = 30_000;
@@ -57,7 +69,8 @@ export async function createBuildReport(token: string): Promise<void> {
         throw new Error("OPS build report HTML was empty.");
     }
 
-    const previewLinks = extractPreviewLinksFromBuildReport(buildReportHtml);
+    const parsed = parseBuildReport(buildReportHtml);
+    const previewLinks = parsed.previewLinks;
     const report = validateReport({
         version: 1,
         repository: `${context.repo.owner}/${context.repo.repo}`,
@@ -67,7 +80,7 @@ export async function createBuildReport(token: string): Promise<void> {
         runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
         buildReportUrl: opsCheck.detailsUrl,
         previewLinks: [...previewLinks].map(([path, url]) => ({ path, url })),
-        diagnostics: extractDiagnosticsFromBuildReport(buildReportHtml),
+        diagnostics: parsed.diagnostics,
         collapsibleAfter: workflowInput.collapsibleAfter,
         maxRowCount: workflowInput.maxRowCount,
     });
@@ -133,15 +146,17 @@ async function getSpecificStatusCheck(
     checkName: string,
 ): Promise<StatusCheck | null> {
     const octokit = getOctokit(token);
-    const response = await octokit.rest.repos.getCombinedStatusForRef({
-        owner: context.repo.owner,
-        repo: context.repo.repo,
-        ref: commitSha,
-    });
-
-    const exactMatch = response.data.statuses.find(
-        (status) => status.context === checkName,
+    const statuses = await octokit.paginate(
+        octokit.rest.repos.listCommitStatusesForRef,
+        {
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            ref: commitSha,
+            per_page: 100,
+        },
     );
+
+    const exactMatch = latestTrustedStatus(statuses, checkName);
 
     if (!exactMatch) {
         return null;
@@ -168,203 +183,6 @@ function calculateMaxPollAttempts(
               Math.floor((maxWaitTimeMinutes * 60_000) / pollDelayMs) + 1,
           )
         : 1;
-}
-
-async function downloadUrl(url: string, redirects = 0): Promise<string> {
-    const parsed = new URL(url);
-    if (
-        parsed.protocol !== "https:" ||
-        parsed.username ||
-        parsed.password ||
-        redirects > 5
-    ) {
-        throw new Error("Invalid OPS report redirect.");
-    }
-    return await new Promise((resolve, reject) => {
-        const request = https.get(url, (response) => {
-            const statusCode = response.statusCode ?? 0;
-
-            if (
-                statusCode >= 300 &&
-                statusCode < 400 &&
-                response.headers.location
-            ) {
-                response.resume();
-                downloadUrl(
-                    new URL(response.headers.location, url).href,
-                    redirects + 1,
-                )
-                    .then(resolve)
-                    .catch(reject);
-                return;
-            }
-
-            if (statusCode < 200 || statusCode >= 300) {
-                response.resume();
-                reject(
-                    new Error(
-                        `OPS report download failed with HTTP ${statusCode}.`,
-                    ),
-                );
-                return;
-            }
-
-            let data = "";
-            let bytes = 0;
-            response.setEncoding("utf8");
-            response.on("data", (chunk) => {
-                bytes += Buffer.byteLength(chunk);
-                if (bytes > MAX_REPORT_BYTES) {
-                    response.destroy(
-                        new Error("OPS report HTML exceeds 10 MiB."),
-                    );
-                    return;
-                }
-                data += chunk;
-            });
-            response.on("end", () => resolve(data));
-            response.on("error", reject);
-        });
-
-        request.setTimeout(30000, () =>
-            request.destroy(new Error("OPS report download timed out.")),
-        );
-        request.on("error", reject);
-    });
-}
-
-function extractPreviewLinksFromBuildReport(html: string): Map<string, string> {
-    const previewLinks = new Map<string, string>();
-    if (!html) {
-        return previewLinks;
-    }
-
-    const tables = html.match(/<table[\s\S]*?<\/table>/gi) ?? [];
-    for (const table of tables) {
-        if (!tableHasPreviewHeaders(table)) {
-            continue;
-        }
-
-        const rows = table.match(/<tr[\s\S]*?<\/tr>/gi) ?? [];
-        for (let i = 1; i < rows.length; i++) {
-            const cells = rows[i].match(/<td[\s\S]*?<\/td>/gi) ?? [];
-            if (cells.length < 3) {
-                continue;
-            }
-
-            const fileCell = cells[0] ?? "";
-            const previewCell = cells[2] ?? "";
-            const file = decodeHtmlEntities(stripTags(fileCell)).trim();
-            const previewHref = extractAnchorHref(previewCell);
-
-            if (file && previewHref) {
-                previewLinks.set(file, previewHref);
-            }
-        }
-
-        if (previewLinks.size > 0) {
-            return previewLinks;
-        }
-    }
-
-    return previewLinks;
-}
-
-function tableHasPreviewHeaders(tableHtml: string): boolean {
-    const firstRow = tableHtml.match(/<tr[\s\S]*?<\/tr>/i)?.[0] ?? "";
-    const headerCells = firstRow.match(/<t[dh][\s\S]*?<\/t[dh]>/gi) ?? [];
-    const headerValues = headerCells.map((cell) =>
-        decodeHtmlEntities(stripTags(cell)).trim().toLowerCase(),
-    );
-
-    const hasFileHeader = headerValues.some((_) => _ === "file");
-    const hasPreviewHeader = headerValues.some((_) =>
-        _.includes("preview url"),
-    );
-
-    return hasFileHeader && hasPreviewHeader;
-}
-
-function extractAnchorHref(cellHtml: string): string {
-    const hrefMatch = cellHtml.match(/<a[^>]+href=["']([^"']+)["']/i);
-    return hrefMatch?.[1]?.trim() ?? "";
-}
-
-function stripTags(input: string): string {
-    return input.replace(/<[^>]*>/g, " ");
-}
-
-function decodeHtmlEntities(input: string): string {
-    return input
-        .replace(/&nbsp;/g, " ")
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/\s+/g, " ")
-        .replace(/&amp;/g, "&");
-}
-
-function extractDiagnosticsFromBuildReport(html: string): BuildDiagnostic[] {
-    const diagnostics: BuildDiagnostic[] = [];
-    const tables = html.match(/<table[\s\S]*?<\/table>/gi) ?? [];
-
-    for (const table of tables) {
-        const rows = table.match(/<tr[\s\S]*?<\/tr>/gi) ?? [];
-        if (rows.length === 0) {
-            continue;
-        }
-
-        const headers = extractCellText(rows[0] ?? "").map((header) =>
-            header.toLowerCase(),
-        );
-        const fileIndex = headers.indexOf("file");
-        const statusIndex = headers.indexOf("status");
-        const detailsIndex = headers.indexOf("details");
-        if (fileIndex < 0 || statusIndex < 0 || detailsIndex < 0) {
-            continue;
-        }
-
-        for (const row of rows.slice(1)) {
-            const cells = extractCellText(row);
-            const path = cells[fileIndex]?.trim();
-            const details = cells[detailsIndex] ?? "";
-            if (!path || !cells[statusIndex]) {
-                continue;
-            }
-
-            const detailPattern =
-                /Line\s+(\d+)\s*:\s*\[(Error|Warning|Suggestion)\]\s*([\s\S]*?)(?=\s+Line\s+\d+\s*:\s*\[(?:Error|Warning|Suggestion)\]|$)/gi;
-            for (const match of details.matchAll(detailPattern)) {
-                const line = Number(match[1]);
-                if (line > 0) {
-                    const severity = match[2].toLowerCase();
-                    diagnostics.push({
-                        path,
-                        line,
-                        severity:
-                            severity === "error"
-                                ? "Error"
-                                : severity === "warning"
-                                  ? "Warning"
-                                  : "Suggestion",
-                        message: match[3].trim(),
-                    });
-                }
-            }
-        }
-
-        if (diagnostics.length > 0) {
-            return diagnostics;
-        }
-    }
-
-    return diagnostics;
-}
-
-function extractCellText(rowHtml: string): string[] {
-    const cells = rowHtml.match(/<t[dh][\s\S]*?<\/t[dh]>/gi) ?? [];
-    return cells.map((cell) => decodeHtmlEntities(stripTags(cell)).trim());
 }
 
 function extractChangedLinesFromPatch(patch: string): Set<number> {
@@ -399,9 +217,12 @@ function extractChangedLinesFromPatch(patch: string): Set<number> {
 function filterDiagnosticsToChangedLines(
     diagnostics: BuildDiagnostic[],
     changedLinesByPath: Map<string, Set<number>>,
-): BuildDiagnostic[] {
-    return diagnostics.filter((diagnostic) =>
-        changedLinesByPath.get(diagnostic.path)?.has(diagnostic.line),
+): LocatedBuildDiagnostic[] {
+    return diagnostics.filter(
+        (diagnostic): diagnostic is LocatedBuildDiagnostic =>
+            diagnostic.path !== null &&
+            diagnostic.line !== null &&
+            !!changedLinesByPath.get(diagnostic.path)?.has(diagnostic.line),
     );
 }
 
@@ -412,6 +233,7 @@ export async function annotateChangedLines(
     diagnostics: BuildDiagnostic[],
     buildReportUrl: string,
     externalId: string,
+    beforeWrite: () => Promise<void> = async () => {},
 ): Promise<void> {
     const octokit = getOctokit(token);
     const files = await octokit.paginate(octokit.rest.pulls.listFiles, {
@@ -447,6 +269,20 @@ export async function annotateChangedLines(
         message: diagnostic.message,
     }));
     const ANNOTATION_BATCH_SIZE = 50;
+    const inline = new Set<BuildDiagnostic>(filteredDiagnostics);
+    const unmapped = diagnostics.filter(
+        (diagnostic) => !inline.has(diagnostic),
+    );
+    let summary = `${annotations.length} error(s), warning(s), or suggestion(s) found on changed lines.\n\n`;
+    summary += `${unmapped.length} diagnostic(s) could not be annotated inline (unchanged lines, missing patches, unsupported locations, or GitHub's 3000-file limit).\n\n`;
+    let shown = 0;
+    for (const diagnostic of unmapped.slice(0, 50)) {
+        const row = `- **${diagnostic.severity}** ${escapeText(diagnostic.path ?? "(repository-wide)")}${diagnostic.line === null ? "" : `:${diagnostic.line}`}: ${escapeText(diagnostic.message)}\n`;
+        if (Buffer.byteLength(summary + row) > 50_000) break;
+        summary += row;
+        shown++;
+    }
+    summary += `\nShowing ${shown} of ${unmapped.length} non-inline diagnostics. See the full report using the check's Details link.`;
     const firstBatch = annotations.slice(0, ANNOTATION_BATCH_SIZE);
     const existing = await octokit.paginate(octokit.rest.checks.listForRef, {
         owner: context.repo.owner,
@@ -470,6 +306,7 @@ export async function annotateChangedLines(
         (check) =>
             check.external_id === externalId && check.status !== "completed",
     )) {
+        await beforeWrite();
         await octokit.rest.checks.update({
             owner: context.repo.owner,
             repo: context.repo.repo,
@@ -478,6 +315,7 @@ export async function annotateChangedLines(
             conclusion: "cancelled",
         });
     }
+    await beforeWrite();
     const response = await octokit.rest.checks.create({
         owner: context.repo.owner,
         repo: context.repo.repo,
@@ -488,7 +326,7 @@ export async function annotateChangedLines(
         details_url: buildReportUrl,
         output: {
             title: "OpenPublishing.Build diagnostics",
-            summary: `${annotations.length} error(s), warning(s), or suggestion(s) found on changed lines.`,
+            summary,
             annotations: firstBatch,
         },
     });
@@ -498,13 +336,14 @@ export async function annotateChangedLines(
         index < annotations.length;
         index += ANNOTATION_BATCH_SIZE
     ) {
+        await beforeWrite();
         await octokit.rest.checks.update({
             owner: context.repo.owner,
             repo: context.repo.repo,
             check_run_id: response.data.id,
             output: {
                 title: "OpenPublishing.Build diagnostics",
-                summary: `${annotations.length} error(s), warning(s), or suggestion(s) found on changed lines.`,
+                summary,
                 annotations: annotations.slice(
                     index,
                     index + ANNOTATION_BATCH_SIZE,
@@ -513,6 +352,7 @@ export async function annotateChangedLines(
         });
     }
 
+    await beforeWrite();
     await octokit.rest.checks.update({
         owner: context.repo.owner,
         repo: context.repo.repo,

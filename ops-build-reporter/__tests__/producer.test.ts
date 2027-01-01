@@ -29,24 +29,25 @@ jest.mock("fs/promises", () => ({ mkdir: jest.fn(), writeFile: jest.fn() }));
 jest.mock("https", () => ({ get: (...args: unknown[]) => mockGet(...args) }));
 
 const status = jest.fn<
-    (...args: unknown[]) => Promise<{
-        data: {
-            statuses: {
-                context: string;
-                state: string;
-                target_url: string;
-            }[];
-        };
-    }>
+    (...args: unknown[]) => Promise<
+        {
+            id: number;
+            creator: { id: number };
+            context: string;
+            state: string;
+            target_url: string;
+        }[]
+    >
 >();
 const updatePull = jest.fn();
 const createCheck = jest.fn();
 const mockOctokit = {
     rest: {
-        repos: { getCombinedStatusForRef: status },
+        repos: { listCommitStatusesForRef: status },
         pulls: { update: updatePull },
         checks: { create: createCheck },
     },
+    paginate: (_route: unknown, params: unknown) => status(params),
 };
 const mockGet = jest.fn<(...args: unknown[]) => PassThrough>();
 
@@ -67,18 +68,16 @@ describe("artifact producer", () => {
                     max_wait_time_minutes: "1",
                 })[name] ?? "",
         );
-        status.mockResolvedValue({
-            data: {
-                statuses: [
-                    {
-                        context: "OpenPublishing.Build",
-                        state: "failure",
-                        target_url:
-                            "https://buildapi.docs.microsoft.com/Output/BuildReport",
-                    },
-                ],
+        status.mockResolvedValue([
+            {
+                id: 100,
+                creator: { id: 113403604 },
+                context: "OpenPublishing.Build",
+                state: "failure",
+                target_url:
+                    "https://buildapi.docs.microsoft.com/Output/BuildReport",
             },
-        });
+        ]);
         response = Object.assign(new PassThrough(), {
             statusCode: 200,
             headers: {},
@@ -106,6 +105,7 @@ describe("artifact producer", () => {
             owner: "dotnet",
             repo: "docs",
             ref: "a".repeat(40),
+            per_page: 100,
         });
         expect(mkdir).toHaveBeenCalledWith("reports", { recursive: true });
         const json = jest
@@ -180,7 +180,7 @@ describe("artifact producer", () => {
 
     it("fails with a clear timeout if OPS never reports a completed status", async () => {
         jest.useFakeTimers();
-        status.mockResolvedValue({ data: { statuses: [] } });
+        status.mockResolvedValue([]);
         const result = expect(createBuildReport("token")).rejects.toThrow(
             "Unable to find a completed",
         );
